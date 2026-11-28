@@ -60,12 +60,23 @@ export default function usePlayer() {
     }
   };
 
+  // Jump to an exact position (in milliseconds)
   const seek = (ms: number) => {
-    const clamped = Math.max(0, Math.min(pb.dur, ms));
-    playerRef.current?.seekTo(clamped / 1000);
+    const p = playerRef.current; if (!p) return;
+    const total = pb.dur || p.duration * 1000;
+    const clamped = Math.max(0, Math.min(total, ms));
+    p.seekTo(clamped / 1000);
+    // Update the screen straight away (no status update arrives while paused)
+    setPb((prev) => ({ ...prev, pos: clamped }));
+  };
+
+  // Move forward or back from the current position (e.g. -10000 = back 10 seconds)
+  const skip = (deltaMs: number) => {
+    const p = playerRef.current; if (!p) return;
+    seek(p.currentTime * 1000 + deltaMs);
   };
   const setRate = (v: number) => { setRateState(v); playerRef.current?.setPlaybackRate(v); };
   const cycleRate = (): number => { const n = SPEEDS[(SPEEDS.indexOf(rate) + 1) % SPEEDS.length]; setRate(n); return n; };
 
-  return { activeId, pb, rate, play, stop, seek, setRate, cycleRate };
+    return { activeId, pb, rate, play, stop, seek, skip, setRate, cycleRate };
 }

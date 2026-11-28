@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Linking, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, Linking, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,12 +15,16 @@ import RecordingScreen from './RecordingScreen';
 import usePlayer from '../hooks/usePlayer';
 import { C, F, SUPPORT_EMAIL } from '../theme';
 import * as store from '../utils/storage';
-import { confirmAction, notify } from '../utils/dialog';
-import type { Note, RecordingResult, Settings } from '../types';
+import { notify } from '../utils/dialog';
+import ConfirmDialog from '../components/ConfirmDialog';
+import SortMenu from '../components/SortMenu';
+import type { Note, RecordingResult, Settings, SortMode } from '../types';
 
 // HomeScreen state setup managing playback, stored notes, search filter, settings modal, rename dialog, and recording mod
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const pad = width >= 600 ? 32 : 20; // side padding grows on wide screens
   const player = usePlayer();
 
   // Persistent state for saved recordings and app preferences
@@ -33,6 +37,8 @@ export default function HomeScreen() {
   const [showSettings, setShowSettings] = useState(false);
   const [renaming, setRenaming] = useState<Note | null>(null);
   const [recording, setRecording] = useState(false);
+  const [deleting, setDeleting] = useState<Note | null>(null);
+  const [sort, setSort] = useState<SortMode>('newest');
 
   // Hydrate persisted notes and settings on mount, sync initial playback rate
   useEffect(() => {
@@ -75,25 +81,35 @@ export default function HomeScreen() {
   };
 
   // Confirm deletion, stop playback if active, remove the audio file, and update note list
-  const remove = (note: Note) => confirmAction('Delete voice note?', `“${note.name}” will be removed from this device.`, 'Delete', async () => {
+  // Tapping Delete opens the confirmation popup; the real delete happens on confirm
+  const remove = (note: Note) => setDeleting(note);
+  const confirmDelete = async () => {
+    const note = deleting;
+    if (!note) return;
+    setDeleting(null);
     if (player.activeId === note.id) await player.stop();
     await store.deleteAudio(note);
     persist(notes.filter((n) => n.id !== note.id));
-  });
+  };
 
   // Filter saved notes case-insensitively by trimmed search query
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? notes.filter((n) => n.name.toLowerCase().includes(q)) : notes;
-  }, [notes, query]);
+    const list = q ? notes.filter((n) => n.name.toLowerCase().includes(q)) : [...notes];
+    // Sort by the chosen option (copy first so the saved order is never changed)
+    if (sort === 'newest') list.sort((a, b) => b.createdAt - a.createdAt);
+    else if (sort === 'oldest') list.sort((a, b) => a.createdAt - b.createdAt);
+    else list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
+    return list;
+  }, [notes, query, sort]);
 
   // List header combining the primary record button, total recording count, and search input
   const Header = (
     <View>
       <RecordButton onPress={startRecording} />
       <View style={s.sectionRow}>
-        <Text style={s.section}>Previous Recordings</Text>
-        <Text style={s.count}>{notes.length}</Text>
+        <Text style={s.section}>Recordings</Text>
+        <SortMenu value={sort} onChange={setSort} />
       </View>
       <SearchBar value={query} onChangeText={setQuery} />
     </View>
@@ -103,18 +119,17 @@ export default function HomeScreen() {
     <View style={[s.screen, { paddingTop: insets.top }]}>
       <StatusBar style="dark" />
       <ScreenTop title="Record"
-        left={{ onPress: () => setShowSettings(true), icon: <Ionicons name="options" size={24} color={C.ink} /> }}
-        right={{ onPress: () => Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=Voice%20Journal%20feedback`), icon: <Ionicons name="chatbubble-ellipses-outline" size={23} color={C.ink} /> }} />
+        left={{ onPress: () => setShowSettings(true), icon: <Ionicons name="options" size={24} color={C.ink} /> }} />
       <FlatList
         data={filtered} keyExtractor={(n) => n.id} keyboardShouldPersistTaps="handled"
         ListHeaderComponent={Header}
         renderItem={({ item }) => <NoteItem note={item} player={player} onRename={() => setRenaming(item)} onDelete={() => remove(item)} />}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 110 }}
+        contentContainerStyle={{ paddingHorizontal: pad, paddingBottom: insets.bottom + 110 }}
         ListEmptyComponent={ready ? <Text style={s.empty}>{query ? `No notes match “${query}”.` : 'No recordings yet. Tap the mic to make your first note.'}</Text> : undefined}
       />
       <LinearGradient colors={['rgba(238,241,248,0)', C.bg]} style={[s.fade, { height: insets.bottom + 110 }]} pointerEvents="none" />
       <Pressable onPress={startRecording} style={[s.newBtn, { bottom: insets.bottom + 24 }]}>
-        <Ionicons name="add" size={22} color={C.ink} /><Text style={s.newTxt}>New</Text>
+        <Ionicons name="add" size={22} color={C.ink} /><Text style={s.newTxt}>Add Record</Text>
       </Pressable>
 
       <Modal visible={recording} animationType="slide" onRequestClose={() => { }}>
@@ -122,6 +137,9 @@ export default function HomeScreen() {
       </Modal>
       <RenameDialog note={renaming} onClose={() => setRenaming(null)}
         onSave={(name) => { if (!renaming) return; persist(notes.map((n) => (n.id === renaming.id ? { ...n, name } : n))); setRenaming(null); }} />
+      <ConfirmDialog visible={!!deleting} title="Delete voice note?"
+        message={deleting ? `“${deleting.name}” will be removed from this device.` : ''}
+        confirmLabel="Delete" onConfirm={confirmDelete} onCancel={() => setDeleting(null)} />
       <SettingsSheet visible={showSettings} settings={settings} onChange={updateSettings} onClose={() => setShowSettings(false)} />
     </View>
   );

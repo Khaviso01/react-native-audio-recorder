@@ -18,3 +18,5 @@ export interface RecordingResult {
   uri: string;
   duration: number;
 }
+
+export type SortMode = 'newest' | 'oldest' | 'name';

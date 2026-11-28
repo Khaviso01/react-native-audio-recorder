@@ -62,14 +62,54 @@ export async function loadSettings(): Promise<Settings> {
 // Saves the settings so they are remembered next time.
 export const saveSettings = (s: Settings) => AsyncStorage.setItem(KEY_SET, JSON.stringify(s));
 
+// Browsers record in .webm, which often can't be seeked and reports a wrong length.
+// So we decode it and re-save it as a .wav file, which seeks perfectly.
+async function toWav(blob: Blob): Promise<{ blob: Blob; duration: number }> {
+  const Ctx = window.AudioContext || (window as any).webkitAudioContext;
+  const ctx = new Ctx();
+  try {
+    const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+    const len = buf.length;
+    const mono = new Float32Array(len); // mix all channels down to one
+    for (let c = 0; c < buf.numberOfChannels; c++) {
+      const d = buf.getChannelData(c);
+      for (let i = 0; i < len; i++) mono[i] += d[i] / buf.numberOfChannels;
+    }
+    const sr = buf.sampleRate;
+    const out = new ArrayBuffer(44 + len * 2);
+    const v = new DataView(out);
+    const w = (o: number, s: string) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    // Standard 44-byte WAV header (16-bit mono PCM)
+    w(0, 'RIFF'); v.setUint32(4, 36 + len * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    w(36, 'data'); v.setUint32(40, len * 2, true);
+    for (let i = 0; i < len; i++) {
+      const s = Math.max(-1, Math.min(1, mono[i]));
+      v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    return { blob: new Blob([out], { type: 'audio/wav' }), duration: Math.round((len / sr) * 1000) };
+  } finally {
+    ctx.close();
+  }
+}
+
 // Call when the user taps Save on the recording screen.
 export async function importRecording({ uri, duration }: RecordingResult, name: string): Promise<Note> {
-  const blob = await (await fetch(uri)).blob();  // turn the temp link into real audio data
-  const id = Date.now().toString();              // unique id based on the current time
-  const file = `${id}.webm`;                     // browsers record in .webm format
+  const raw = await (await fetch(uri)).blob(); // turn the temp link into real audio data
+  let blob = raw, ext = 'webm', ms = duration;
+  try {
+    // Convert to .wav so seeking and the duration are accurate
+    const wav = await toWav(raw);
+    blob = wav.blob; ext = 'wav'; ms = wav.duration || duration;
+  } catch {
+    // If conversion fails, keep the original recording
+  }
+  const id = Date.now().toString();             // unique id based on the current time
+  const file = `${id}.${ext}`;
   await run('readwrite', (s) => s.put(blob, file)); // save the audio under that file name
-  URL.revokeObjectURL(uri);                      // free the temporary link, we don't need it now
-  return { id, name, file, duration, createdAt: Date.now() };
+  URL.revokeObjectURL(uri);                     // free the temporary link, we don't need it now
+  return { id, name, file, duration: ms, createdAt: Date.now() };
 }
 
 // The audio player needs a link it can play. This builds one from the
