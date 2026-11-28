@@ -2,6 +2,14 @@
 
 A voice-notes app built with React Native (Expo) and TypeScript. Record audio, play it back, rename and delete notes, search them by name and sort them. Notes are saved on the device, so they are still there after you close and reopen the app. It runs on Android, iOS (via Expo Go) and the web, and the layout adapts to phones, tablets and wide browser windows.
 
+[Download The Notes App APK HERE](https://drive.google.com/drive/folders/1DeKP7ayvlOqVgPsPPfq5fr6oZU0gD5_C?dmr=1&ec=wgc-drive-%5Bmodule%5D-goto)
+
+---
+
+## Application Preview
+
+<img src="assets/audio-recorder-preview.png" alt="Notes app preview" width="600"/>
+
 ## Features
 
 - Record audio with pause, resume, save and discard, plus a live waveform and timer
